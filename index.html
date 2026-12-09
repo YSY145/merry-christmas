@@ -1,6 +1,5 @@
 <!DOCTYPE html>
-<html lang="zh-CN">
-<head>
+<html lang="zh-CN"><head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>Merry Christmas · 粉色星尘</title>
@@ -57,19 +56,38 @@
     transition:opacity .3s,background .3s;
   }
   #replay:hover{opacity:1;background:rgba(180,150,230,.15)}
+  #bgm{
+    position:fixed;right:16px;bottom:52px;
+    font:12px/1 system-ui,-apple-system,"Segoe UI",sans-serif;letter-spacing:.1em;
+    color:#c9b3dc;background:rgba(160,130,210,.10);
+    border:1px solid rgba(180,150,230,.30);border-radius:999px;
+    padding:8px 14px;cursor:pointer;opacity:.82;
+    transition:opacity .3s,background .3s,color .3s,border-color .3s;
+  }
+  #bgm:hover{opacity:1;background:rgba(180,150,230,.20)}
+  #bgm.off{color:#7a688c;background:rgba(140,120,170,.06);border-color:rgba(150,130,190,.18);opacity:.6}
+  #bgm.idle{opacity:.38;pointer-events:none}
 
-  @media (max-width:820px){
-    .card{right:5vw;top:auto;bottom:15vh;width:min(420px,74vw)}
-    .card .title{font-size:28px}
-    .card .sub{font-size:14px;margin-top:10px}
-    .card .body{font-size:12.5px;line-height:1.9}
+  /* ---------- 竖屏手机：文案放到上方，树整体让位到下半屏 ---------- */
+  @media (max-aspect-ratio:5/6){
+    .card{right:6vw;top:2.8vh;bottom:auto;width:min(400px,88vw)}
+    .card .title{font-size:clamp(19px,5.7vw,27px)}
+    .card .sub{font-size:12px;margin-top:4px}
+    .card .body{font-size:11.3px;line-height:1.56;letter-spacing:.07em;margin-top:5px}
+  }
+  /* ---------- 窄屏但横屏（手机横放）：保持右侧布局，整体缩一点 ---------- */
+  @media (min-aspect-ratio:5/6) and (max-width:900px){
+    .card{right:4vw;top:12vh;width:min(300px,38vw)}
+    .card .title{font-size:24px}
+    .card .sub{font-size:13px;margin-top:10px}
+    .card .body{font-size:11.5px;line-height:1.85}
   }
 </style>
 </head>
 <body>
-<canvas id="c"></canvas>
+<canvas id="c" width="390" height="844" style="width: 390px; height: 844px; cursor: grab;"></canvas>
 
-<div class="card" id="card">
+<div class="card on" id="card">
   <div class="title">Merry Christmas</div>
   <div class="sub">TO：亲爱的你</div>
   <div class="body">
@@ -81,9 +99,11 @@
   </div>
 </div>
 
-<div class="hint" id="hint">拖动旋转 · 滚轮缩放 · R 重播</div>
-<div class="tap on" id="tap">轻 触 礼 物 盒</div>
+<div class="hint" id="hint" style="opacity: 0.35;">拖动旋转 · 滚轮缩放 · R 重播</div>
+<div class="tap" id="tap">轻 触 礼 物 盒</div>
 <button id="replay" type="button">↻ 重播</button>
+<button id="bgm" type="button" title="背景音乐">♪ 音乐 开</button>
+<audio id="bgm-audio" src="bgm.mp3" loop preload="auto" playsinline></audio>
 
 <script>
 (function () {
@@ -127,6 +147,9 @@
   var TILT = -0.13;
 
   var W = 0, H = 0, DPR = 1, cx = 0, cy = 0, K = 400;
+  var stageMul = 1, stageDY = 0, portrait = false;   // 竖屏时整棵树的缩放与下沉
+  var orbitMul = 1;                                  // 竖屏时亮星螺旋半径的收缩系数
+  var ribbonGrow = 0;                                // 光带爬升进度（与树同刻度）
   var zoom = 1, bgGrad = null;
   var angY = 0.5, tilt = TILT, velocity = 0;
   var dragging = false, lastX = 0, lastT = 0, userTouched = false;
@@ -184,9 +207,15 @@
     var small = Math.min(window.innerWidth, window.innerHeight) < 720;
     var NF = small ? 3400 : 6000;
 
+    // 按每层的周长（而不是层数平均）分配粒子：顶层面积小，粒子就该少，否则尖端会叠成白点
+    var tierCum = [], acc = 0;
+    for (var q = 0; q < TIERS; q++) { acc += Math.pow(1 - q / TIERS, 0.78); tierCum.push(acc); }
+    for (var q2 = 0; q2 < TIERS; q2++) tierCum[q2] /= acc;
+
     for (var i = 0; i < NF; i++) {
-      // 先选枝层（底层更密），再选层内高度（偏向下缘的枝尖）
-      var ti = Math.min(TIERS - 1, Math.floor(Math.pow(Math.random(), 1.5) * TIERS));
+      // 先选枝层（越往下粒子越多），再选层内高度（偏向下缘的枝尖）
+      var pick = Math.random(), ti = TIERS - 1;
+      for (var q3 = 0; q3 < TIERS; q3++) { if (pick <= tierCum[q3]) { ti = q3; break; } }
       var f = Math.pow(Math.random(), 1.4);
       var h = (ti + f) / TIERS + rand(-0.003, 0.003);
       if (h < 0) h = 0;
@@ -201,6 +230,8 @@
 
       var t = Math.random();
       var color, r, am;
+      // 尖端衰减：越靠近树顶越暗，避免发光叠加过曝
+      var tipDim = 1 - 0.55 * smooth((h - 0.76) / 0.24);
       if (t < 0.06) {                                 // 高饱和粉色晶点
         color = hsl2hex(rand(322, 342), rand(78, 98), rand(60, 78));
         r = rand(1.2, 2.3); am = 1;
@@ -211,6 +242,7 @@
         color = hsl2hex(rand(316, 350), rand(25, 82), rand(74, 99));
         r = rand(0.95, 2.15); am = rand(0.82, 1);
       }
+      am *= tipDim;
 
       foliage.push({
         x: Math.cos(a) * rad, y: y, z: Math.sin(a) * rad,
@@ -366,7 +398,7 @@
   var K0 = 400;                       // 不带特写缩放的基础比例
 
   function updateScale() {
-    K0 = Math.min(W, H) * 0.40 * zoom;
+    K0 = Math.min(W, H) * 0.40 * zoom * stageMul;
     K = K0 * (1 + 1.15 * camT) * (1 + 0.20 * followBoost);
   }
 
@@ -382,6 +414,21 @@
     ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
     cx = W / 2;
     cy = H * 0.50;
+
+    // 竖屏（手机）：树缩一点、整体下移，把上方空间让给文案
+    portrait = H > W * 1.15;
+    if (portrait) {
+      // 竖屏：树高约占屏幕 62%，整体上移给底部留白，上方留给文案
+      var kTarget = H * 0.315;
+      stageMul = Math.max(0.5, Math.min(3, kTarget / (Math.min(W, H) * 0.40)));
+      stageDY = H * 0.132;
+      orbitMul = 0.78;
+    } else {
+      stageMul = 1;
+      stageDY = 0;
+      orbitMul = 1;
+    }
+
     updateScale();
 
     bgGrad = ctx.createRadialGradient(cx, cy + H * 0.10, 0, cx, cy + H * 0.10, Math.max(W, H) * 0.82);
@@ -409,7 +456,7 @@
     if (d < 0.35) return null;
     var s = FOCAL / d;
     out.sx = cx + camShiftX + x1 * s * K;
-    out.sy = cy + camShiftY - y1 * s * K;
+    out.sy = cy + camShiftY + stageDY - y1 * s * K;
     out.s = s;
     out.z2 = z2;
     return out;
@@ -670,11 +717,13 @@
   // ================= 亮星升空 + 爆裂 =================
   // 螺旋上升路径：先盘旋开、再收拢到轴心
   var STAR_APEX_Y = 2.46;
+  var HEART_S = 0.25;      // 心形缩放
+  var HEART_LIFT = 0.30;   // 心形中心高出树尖的世界高度
 
   function starPos(u, out) {
     var ang = u * Math.PI * 2 * 2.6;
-    // 跟随圣诞树的轮廓：底部最宽、往上收锥
-    var cone = R_MAX * 1.16 * Math.pow(1 - u, 0.68);
+    // 跟随圣诞树的轮廓：底部最宽、往上收锥；竖屏略收隼，避免螺旋弧出屏
+    var cone = R_MAX * 1.16 * orbitMul * Math.pow(1 - u, 0.68);
     var launch = Math.min(1, u / 0.11);          // 开头 11% 从盒口张开
     var rad = cone * launch;
     out.x = Math.cos(ang) * rad;
@@ -1012,7 +1061,7 @@
     }
 
     // 生长笔尖
-    if (grow < 0.96) {
+    if (grow < 0.90) {
       var hp = ribbon[head];
       if (project(hp.x, hp.y, hp.z, tmpP)) {
         var hr = Math.max(8, tmpP.s * K * 0.085);
@@ -1032,8 +1081,8 @@
     if (alpha <= 0.01) return;
     var yaw = Math.sin(t * 0.45) * 0.55 + 0.15;
     var hca = Math.cos(yaw), hsa = Math.sin(yaw);
-    var S = 0.30 * scale;
-    var yTop = Y_TOP + 0.30;
+    var S = HEART_S * scale;
+    var yTop = Y_TOP + HEART_LIFT;
 
     ctx.globalCompositeOperation = 'lighter';
     for (var i = 0; i < heart.length; i++) {
@@ -1043,8 +1092,8 @@
       var z1 = x * hsa + z * hca;
       var d = CAM_Z + z1 + 0.0;
       var s = FOCAL / d;
-      var sx = cx + x1 * s * K;
-      var sy = cy - (yTop + y) * s * K;
+      var sx = cx + camShiftX + x1 * s * K;
+      var sy = cy + camShiftY + stageDY - (yTop + y) * s * K;
       var rr = h.r * (s / 0.5) * 1.15 * scale;
       var tw = 0.55 + 0.45 * (0.5 + 0.5 * Math.sin(t * 2.6 + h.ph));
       ctx.globalAlpha = alpha * tw * 0.95;
@@ -1088,7 +1137,8 @@
     var t = now * 0.001;
 
     T = (state === 'run') ? (now - startAt) : 0;
-    if (T > LOOP && autoLoop && state === 'run') { state = 'idle'; T = 0; }
+    // 走到结尾就停在那面树，不再自动循环回礼盒；只有点“重播”或按 R 才重来
+    if (T > LOOP) T = LOOP;
 
     // 镜头特写 ↔ 全景的过渡
     var camTarget = (state === 'idle') ? 1 : 0;
@@ -1101,6 +1151,10 @@
     // ---- 时间轴换算 ----
     var idle = (state === 'idle');
     var grow = smooth((ta - P.growA) / (P.growB - P.growA));
+    // 光带与树同步：粒子和光带的 t0 都按 0.93 压缩存储，
+    // 把同一个 grow 乘回 0.93 传入，两边才在同一高度
+    var frontH = clamp(grow, 0, 1);
+    ribbonGrow = frontH * 0.93;
     var gatherA = clamp((ta - P.gatherA) / 900, 0, 1);
     var gatherOut = clamp((ta - P.gatherA) / (P.gatherB - P.gatherA), 0, 1);
     var heartIn = clamp((ta - P.heartA) / (P.heartB - P.heartA), 0, 1);
@@ -1268,7 +1322,7 @@
     }
 
     // 光带叠在粉尘上，才有“缠绕”的层次
-    drawRibbon(grow);
+    drawRibbon(ribbonGrow);
 
     // 树顶心形
     if (heartIn > 0) {
@@ -1289,6 +1343,97 @@
     if (userTouched) document.querySelector('.hint').style.opacity = '0.35';
   }
 
+  // ================= 背景音乐 =================
+  // 浏览器不允许无手势自动播放，所以统一在“点击礼盒 / 重播 / 音乐按钮”这些手势里启动
+  var bgmEl = document.getElementById('bgm-audio');
+  var bgmBtn = document.getElementById('bgm');
+  var BGM_VOL = 0.55;
+  var bgmOn = false;
+  var bgmMissing = false;
+  var bgmUserMuted = false;
+
+  // 按钮始终反映“期望状态”：开 / 关 / 无音频
+  function setBgmBtn() {
+    if (bgmMissing) {
+      bgmBtn.classList.add('idle');
+      bgmBtn.classList.remove('off');
+      bgmBtn.textContent = '♪ 音乐 无音频';
+      return;
+    }
+    bgmBtn.classList.remove('idle');
+    if (bgmUserMuted) {
+      bgmBtn.classList.add('off');
+      bgmBtn.textContent = '♪ 音乐 关';
+    } else {
+      bgmBtn.classList.remove('off');
+      bgmBtn.textContent = '♪ 音乐 开';
+    }
+  }
+
+  function bgmFade(to, ms) {
+    if (!bgmEl) return;
+    var from = bgmEl.volume, t0 = performance.now();
+    // 用定时器而不是 rAF：后台标签页会暂停 rAF，会导致音量停在 0
+    var timer = setInterval(function () {
+      var k = Math.min(1, (performance.now() - t0) / ms);
+      try { bgmEl.volume = Math.max(0, Math.min(1, from + (to - from) * k)); } catch (e) {}
+      if (k >= 1) clearInterval(timer);
+    }, 40);
+  }
+
+  function bgmStart(fromZero) {
+    if (!bgmEl) return;
+    if (fromZero) { try { bgmEl.currentTime = 0; } catch (e) {} }
+    try { bgmEl.volume = 0; } catch (e) {}
+    var pr = bgmEl.play();
+    if (pr && pr.then) {
+      pr.then(function () {
+        bgmOn = true;
+        bgmMissing = false;
+        setBgmBtn();
+        bgmFade(BGM_VOL, 1800);
+      }).catch(function (err) {
+        // 自动播放被浏览器拦下：不算失败，保持“开”的状态，等第一次手势再起
+        if (err && err.name === 'NotAllowedError') {
+          bgmOn = false;
+          setBgmBtn();
+          return;
+        }
+        // 真的没有文件 / 解码不了
+        bgmMissing = true;
+        setBgmBtn();
+        try { bgmEl.load(); } catch (e) {}
+      });
+    }
+  }
+
+  function bgmToggle() {
+    if (!bgmEl) return;
+    if (!bgmUserMuted && bgmOn && !bgmEl.paused) {
+      bgmEl.pause();
+      bgmOn = false;
+      bgmUserMuted = true;
+      setBgmBtn();
+    } else {
+      bgmUserMuted = false;
+      setBgmBtn();
+      bgmStart(false);
+    }
+  }
+
+  bgmEl.addEventListener('error', function () {
+    bgmMissing = true;
+    setBgmBtn();
+  });
+  bgmBtn.addEventListener('click', bgmToggle);
+  setBgmBtn();
+
+  // 默认打开：页面一加载先试一次自动播放；
+  // 被浏览器拦下也不影响，等“轻触礼物盒”那一下会再自动起播
+  setTimeout(function () {
+    if (!bgmUserMuted && bgmEl) bgmStart(false);
+  }, 400);
+
   // ================= 交互 =================
   function startShow() {
     if (state === 'run') return;
@@ -1296,6 +1441,7 @@
     startAt = performance.now();
     T = 0;
     document.getElementById('card').classList.remove('on');
+    if (!bgmUserMuted) bgmStart(true);
   }
 
   cv.addEventListener('pointerdown', function (e) {
@@ -1343,6 +1489,7 @@
     T = 0;
     document.getElementById('card').classList.remove('on');
     zoom = 1; userTouched = false; updateScale();
+    if (!bgmUserMuted) bgmStart(true);
   }
   document.getElementById('replay').addEventListener('click', replay);
   window.addEventListener('keydown', function (e) {
@@ -1364,6 +1511,21 @@
     draw(performance.now());
   };
   window.__unfreeze = function () { frozen = null; autoLoop = true; };
+  window.__probe = function () {
+    var pT = project(0, Y_TOP, 0, {}), pB = project(0, Y_BOT, 0, {});
+    var pR = project(R_MAX * 1.45, Y_BOT, 0, {}), pL = project(-R_MAX * 1.45, Y_BOT, 0, {});
+    var card = document.getElementById('card').getBoundingClientRect();
+    return {
+      W: W, H: H, K: Math.round(K), K0: Math.round(K0), camT: +camT.toFixed(2),
+      cy: Math.round(cy), camShiftY: Math.round(camShiftY), camShiftX: Math.round(camShiftX),
+      portrait: portrait, stageMul: +stageMul.toFixed(2), stageDY: Math.round(stageDY),
+      treeTop: pT ? Math.round(pT.sy) : null, treeBot: pB ? Math.round(pB.sy) : null,
+      treeLeft: pL ? Math.round(pL.sx) : null, treeRight: pR ? Math.round(pR.sx) : null,
+      treeTopPct: pT ? +(pT.sy / H * 100).toFixed(1) : null,
+      treeBotPct: pB ? +(pB.sy / H * 100).toFixed(1) : null,
+      cardTopPct: +(card.top / H * 100).toFixed(1), cardBotPct: +(card.bottom / H * 100).toFixed(1)
+    };
+  };
   window.__render = function (ms, w, q) {
     if (typeof ms === 'number') startAt = performance.now() + 250 - ms;
     draw(performance.now() + 250);
@@ -1382,5 +1544,6 @@
   };
 })();
 </script>
-</body>
-</html>
+
+
+</body></html>
