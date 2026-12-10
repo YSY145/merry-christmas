@@ -449,6 +449,7 @@
     buildBurst();
     buildSparks();
     buildPathDust();
+    buildGroundDust();
     buildAurora();
   }
 
@@ -490,16 +491,17 @@
 
   // ================= 绘制：地面 =================
   function drawGround(alpha, t) {
-    var p = project(0, Y_BOT - 0.02, 0, tmpP);
-    if (!p) return;
-    var unit = p.s * K;
+    // 固定钉在屏幕底部：不跟镜头平移，也不会因缩放而上下跳
+    var gx = cx;
+    var gy = H * 0.965;
+    var unit = Math.min(W, H) * 0.42;
 
     ctx.globalCompositeOperation = 'lighter';
 
     // 粉色光池
     var rx = unit * 1.95, ry = unit * 0.40;
     ctx.save();
-    ctx.translate(p.sx, p.sy);
+    ctx.translate(gx, gy);
     ctx.scale(1, ry / rx);
     var g = ctx.createRadialGradient(0, 0, 0, 0, 0, rx);
     g.addColorStop(0, 'rgba(255,140,196,0.26)');
@@ -512,7 +514,7 @@
 
     // 涟漪
     ctx.save();
-    ctx.translate(p.sx, p.sy);
+    ctx.translate(gx, gy);
     ctx.scale(1, 0.30);
     for (var i = 1; i <= 4; i++) {
       var rr = unit * (0.85 + i * 0.46);
@@ -523,14 +525,15 @@
     }
     ctx.restore();
 
-    // 地面星点
+    // 地面星点（同样固定屏幕位置，免得跟着镜头飘）
     for (var j = 0; j < groundDots.length; j++) {
       var d = groundDots[j];
-      if (!project(d.x, Y_BOT, d.z, tmpP)) continue;
       var tw = 0.4 + 0.6 * (0.5 + 0.5 * Math.sin(t * 1.3 + d.ph));
       ctx.globalAlpha = d.a * alpha * tw;
       ctx.fillStyle = '#ffd9ec';
-      ctx.fillRect(tmpP.sx, tmpP.sy, d.r, d.r * 0.7);
+      var dx = gx + (d.x / (R_MAX * 1.6)) * unit * 1.75;
+      var dy = gy + (d.z / (R_MAX * 1.6)) * unit * 0.36;
+      ctx.fillRect(dx, dy, d.r, d.r * 0.7);
     }
   }
 
@@ -550,18 +553,19 @@
     c.closePath();
   }
 
-  function drawGift(t, alpha, glow, open) {
-    if (alpha <= 0.005) return;
+  function drawGift(t, alpha, glow, open, hold) {
+    if (alpha <= 0.005 && !(hold > 0.01)) return;
     var p = project(0, 0, 0.25, tmpP);
     if (!p) return;
     var unit = p.s * K;
     var w = unit * 0.150;
     var hgt = unit * 0.120;
     open = clamp(open || 0, 0, 1);
+    if (hold == null) hold = 0;
     var lift = hgt * 1.25 * open;
-    // 盒身中心固定在画面正中，只做小幅浮动（点开之后也不下坠）
+    // 盒身中心略低于画面中线，只做小幅浮动（点开之后也不下坠）
     var bob = (state === 'gift') ? Math.sin(t * 0.9) * 4 : 0;
-    var x = cx, y = cy + hgt * 0.5 + bob;
+    var x = cx, y = cy + H * 0.075 + hgt * 0.5 + bob;
 
     // 反解盒口的屏幕高度 → 世界高度，让星星真的从盒子里飞出来
     var mouthSy = y - hgt;
@@ -576,15 +580,23 @@
 
     ctx.globalCompositeOperation = 'lighter';
 
-    // 光晕
-    var gl = w * 5.4;
+    // 光晕（盒子本体淡出后，这层留在原地继续亮着）
+    var glowA = Math.max(alpha, hold * 1.0);
+    var gl = w * 6.6;
     var g = ctx.createRadialGradient(x, y - hgt * 0.5, 0, x, y - hgt * 0.5, gl);
-    g.addColorStop(0, 'rgba(255,180,220,' + (0.55 * glow) + ')');
-    g.addColorStop(0.35, 'rgba(255,130,195,' + (0.18 * glow) + ')');
+    g.addColorStop(0, 'rgba(255,180,220,' + (0.55 * glow * glowA) + ')');
+    g.addColorStop(0.35, 'rgba(255,130,195,' + (0.18 * glow * glowA) + ')');
     g.addColorStop(1, 'rgba(240,100,180,0)');
-    ctx.globalAlpha = alpha;
+    ctx.globalAlpha = 1;
     ctx.fillStyle = g;
     ctx.beginPath(); ctx.arc(x, y - hgt * 0.5, gl, 0, 6.2832); ctx.fill();
+
+    // 盒子没了就到此为止，剩下的只有光
+    if (alpha <= 0.005) {
+      ctx.globalAlpha = 1;
+      ctx.globalCompositeOperation = 'source-over';
+      return;
+    }
 
     // 开盖后盒口的柔光（不用硬边光柱）
     if (open > 0.02) {
@@ -815,6 +827,47 @@
   var sp0 = { x: 0, y: 0, z: 0 }, sp1 = { x: 0, y: 0, z: 0 };
   var spark = [];
   var pathDust = [];
+  var groundDust = [];
+
+  // 底部堆积的星尘：随星星上升逐渐落下、越积越多
+  function buildGroundDust() {
+    groundDust.length = 0;
+    var n = Math.min(window.innerWidth, window.innerHeight) < 720 ? 380 : 620;
+    for (var i = 0; i < n; i++) {
+      groundDust.push({
+        x: Math.random(),                       // 0-1 横向位置
+        t: 0.10 + Math.random() * 0.55,         // 出现时机（starU 阈值）
+        depth: Math.random(),                   // 0 = 靠上一點，102 = 最底
+        r: 0.5 + Math.random() * 1.5,
+        c: Math.random() < 0.72 ? '#fff4fb' : hsl2hex(rand(316, 344), rand(55, 90), rand(78, 94)),
+        ph: Math.random() * 6.283,
+        sp: 1.6 + Math.random() * 2.4
+      });
+    }
+  }
+
+  function drawGroundDust(u, alpha, t) {
+    if (alpha <= 0.01) return;
+    ctx.globalCompositeOperation = 'lighter';
+    for (var i = 0; i < groundDust.length; i++) {
+      var d = groundDust[i];
+      if (u < d.t) continue;
+      var k = clamp((u - d.t) / 0.26, 0, 1);
+      k = k * k * (3 - 2 * k);                  // 平滑落地
+      var px = d.x * W;
+      var baseY = H * (0.855 + Math.pow(d.depth, 1.5) * 0.135);
+      var py = baseY - (1 - k) * H * 0.30;      // 从上方一路落下来
+      var tw = 0.55 + 0.45 * Math.sin(t * d.sp + d.ph);
+      ctx.globalAlpha = alpha * (0.45 + 0.55 * k) * tw;
+      ctx.fillStyle = d.c;
+      var rr = d.r * (0.75 + 0.5 * k);
+      ctx.beginPath();
+      ctx.arc(px, py, rr, 0, 6.2832);
+      ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+    ctx.globalCompositeOperation = 'source-over';
+  }
   var STAR_FLIGHT_SEC = (P.starB - P.starA) / 1000;
 
   function buildPathDust() {
@@ -838,6 +891,7 @@
     for (var i = 0; i < pathDust.length; i++) {
       var d = pathDust[i];
       if (d.up > u) continue;                           // 还没扫到
+      if (d.up < u - 0.55) continue;                    // 尘点铺得更长一些
       var age = (u - d.up) * STAR_FLIGHT_SEC;           // 被点亮后经过的秒数
       var spread = 1 + age * 0.42;
       var drop = 0.5 * 0.9 * age * age;
@@ -848,7 +902,7 @@
       var pz = sp1.z + d.oz * spread;
       if (!project(px, py, pz, tmpP)) continue;
 
-      var fresh = 1 - clamp(age / 4.5, 0, 1);
+      var fresh = 1 - clamp(age / 3.6, 0, 1);
       var tw = 0.5 + 0.5 * Math.sin(t * 2.6 + d.ph);
       var a = (0.22 + 0.78 * fresh) * (0.55 + 0.45 * tw) * alpha;
       var rr = clamp(d.r * (tmpP.s / 0.5) * (1 + age * 0.10), 0.35, 2.2);
@@ -864,7 +918,7 @@
     var n = Math.min(window.innerWidth, window.innerHeight) < 720 ? 190 : 330;
     for (var i = 0; i < n; i++) {
       spark.push({
-        lag: Math.pow(Math.random(), 0.75) * 0.30,       // 落后主星的路径量
+        lag: Math.pow(Math.random(), 0.75) * 0.45,       // 落后主星的路径量
         ox: rand(-0.06, 0.06),
         oy: rand(-0.06, 0.06),
         oz: rand(-0.06, 0.06),
@@ -884,14 +938,14 @@
 
       // 甩出后受重力下落，并随时间向外散开
       var tsec = q.lag * STAR_FLIGHT_SEC;
-      var drop = 0.5 * 2.2 * tsec * tsec;
+      var drop = 0.5 * 1.6 * tsec * tsec;
       var spread = 1 + q.lag * 2.6;
       var px = sp0.x + q.ox * spread;
       var py = sp0.y + q.oy * spread - drop;
       var pz = sp0.z + q.oz * spread;
       if (!project(px, py, pz, tmpP)) continue;
 
-      var fade = clamp(1 - q.lag / 0.30, 0, 1);
+      var fade = clamp(1 - q.lag / 0.45, 0, 1);
       var tw = 0.55 + 0.45 * Math.sin(t * 3.4 + q.ph);
       var rr = clamp(q.r * (tmpP.s / 0.5), 0.4, 2.4);
 
@@ -978,6 +1032,8 @@
     // 星尘拖尾
     drawPathDust(u, alpha, t);
     drawStarSparks(u, alpha, t);
+    // 飘到底部积起来的星尘（一直留着，不清空）
+    drawGroundDust(u, alpha, t);
 
     // 星体
     starPos(u, sp1);
@@ -1327,7 +1383,9 @@
     if (cloudA > 0.01) drawGatherCloud(cloudA * 0.9, 0.8 + gatherOut * 0.9);
 
     // 礼物盒（开盖后一直做光源）
-    drawGift(t, boxAlpha, boxGlow, boxOpen);
+    // 礼盒本体已淡，光晕再留一段（跟到星星飞到 55%~90% 才淡掉）
+    var giftHold = idle ? 1 : clamp(1 - (starU - 0.55) / 0.35, 0, 1);
+    drawGift(t, boxAlpha, boxGlow, boxOpen, giftHold);
 
     // 亮星螺旋升空 / 顶点爆裂
     if (starU > 0 && starU < 1) drawStarFlight(starU, 1, t);
