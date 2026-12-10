@@ -834,10 +834,11 @@
     groundDust.length = 0;
     var n = Math.min(window.innerWidth, window.innerHeight) < 720 ? 380 : 620;
     for (var i = 0; i < n; i++) {
+      var ang = Math.random() * 6.2832;
       groundDust.push({
-        x: Math.random(),                       // 0-1 横向位置
+        ang: ang,                               // 在光池里的极角
+        rr: Math.sqrt(Math.random()),           // 0-1，均匀镳开
         t: 0.10 + Math.random() * 0.55,         // 出现时机（starU 阈值）
-        depth: Math.random(),                   // 0 = 靠上一點，102 = 最底
         r: 0.5 + Math.random() * 1.5,
         c: Math.random() < 0.72 ? '#fff4fb' : hsl2hex(rand(316, 344), rand(55, 90), rand(78, 94)),
         ph: Math.random() * 6.283,
@@ -846,19 +847,27 @@
     }
   }
 
-  function drawGroundDust(u, alpha, t) {
+  function drawGroundDust(u, alpha, t, grow) {
     if (alpha <= 0.01) return;
+    // 落在底部光池的椭圆范围内
+    var gx = cx, gy = H * 0.965;
+    var poolR = Math.min(W, H) * 0.42 * 1.95 * 0.80;
+    var poolRY = poolR * 0.40;
+
     ctx.globalCompositeOperation = 'lighter';
     for (var i = 0; i < groundDust.length; i++) {
       var d = groundDust[i];
       if (u < d.t) continue;
       var k = clamp((u - d.t) / 0.26, 0, 1);
       k = k * k * (3 - 2 * k);                  // 平滑落地
-      var px = d.x * W;
-      var baseY = H * (0.855 + Math.pow(d.depth, 1.5) * 0.135);
-      var py = baseY - (1 - k) * H * 0.30;      // 从上方一路落下来
+      var px = gx + Math.cos(d.ang) * d.rr * poolR;
+      var py = gy + Math.sin(d.ang) * d.rr * poolRY;
+      py = py - (1 - k) * H * 0.30;             // 从上方一路落下来
       var tw = 0.55 + 0.45 * Math.sin(t * d.sp + d.ph);
-      ctx.globalAlpha = alpha * (0.45 + 0.55 * k) * tw;
+      // 树长起来的时候，这层被“吸收”成树体
+      var absorb = 1 - clamp(grow * 1.35, 0, 1);
+      ctx.globalAlpha = alpha * (0.45 + 0.55 * k) * tw * absorb;
+      if (ctx.globalAlpha <= 0.004) continue;
       ctx.fillStyle = d.c;
       var rr = d.r * (0.75 + 0.5 * k);
       ctx.beginPath();
@@ -1032,8 +1041,6 @@
     // 星尘拖尾
     drawPathDust(u, alpha, t);
     drawStarSparks(u, alpha, t);
-    // 飘到底部积起来的星尘（一直留着，不清空）
-    drawGroundDust(u, alpha, t);
 
     // 星体
     starPos(u, sp1);
@@ -1389,6 +1396,8 @@
 
     // 亮星螺旋升空 / 顶点爆裂
     if (starU > 0 && starU < 1) drawStarFlight(starU, 1, t);
+    // 落在光池里的星尘：星飞完也留着，树长起来时被“吸收”
+    drawGroundDust(starU, 1, t, grow);
     if (flashSec > 0) {
       drawFlash(flashSec, 1);
       drawExplosion(flashSec, 1);
